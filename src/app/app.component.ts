@@ -1,7 +1,6 @@
-import { Component, HostListener, computed, effect, inject, signal, untracked } from '@angular/core';
+import { Component, ElementRef, HostListener, computed, effect, inject, signal, untracked, viewChild } from '@angular/core';
 import {
   ScreenId,
-  TARGET_WPM,
   TestDuration,
   TestMode,
 } from './models/tapforge.model';
@@ -10,6 +9,10 @@ import { TypingEngineService } from './services/typing-engine.service';
 import { HeaderComponent } from './components/header/header.component';
 import { FooterDockComponent } from './components/footer-dock/footer-dock.component';
 import { ResultModalComponent } from './components/result-modal/result-modal.component';
+import { CustomTextModalComponent } from './components/custom-text-modal/custom-text-modal.component';
+import { SprintInsightsComponent } from './components/sprint-insights/sprint-insights.component';
+import { TrackerInsightsComponent } from './components/tracker-insights/tracker-insights.component';
+import { RevealOnScrollDirective } from './directives/reveal-on-scroll.directive';
 import { SprintArenaScreenComponent } from './screens/sprint-arena/sprint-arena.component';
 import { LiveTrackerScreenComponent } from './screens/live-tracker/live-tracker.component';
 import { ResultsSummaryScreenComponent } from './screens/results-summary/results-summary.component';
@@ -20,48 +23,91 @@ import { ResultsSummaryScreenComponent } from './screens/results-summary/results
     HeaderComponent,
     FooterDockComponent,
     ResultModalComponent,
+    CustomTextModalComponent,
+    SprintInsightsComponent,
+    TrackerInsightsComponent,
+    RevealOnScrollDirective,
     SprintArenaScreenComponent,
     LiveTrackerScreenComponent,
     ResultsSummaryScreenComponent,
   ],
   template: `
-    <div class="min-h-screen flex flex-col justify-between max-w-5xl mx-auto px-gutter-md md:px-page-margin py-gutter-md md:py-gutter-lg gap-gutter-lg">
-      <app-header
-        [activeScreen]="state.activeScreen()"
-        [isDark]="state.isDark()"
-        [targetLabel]="headerTargetLabel()"
-        [comboLabel]="headerComboLabel()"
-        [showDemoButton]="state.activeScreen() !== 'results'"
-        [demoRunning]="engine.demoRunning()"
-        [streakPopTick]="engine.streakPopTick()"
-        (screenChange)="onScreenChange($event)"
-        (demoClick)="engine.toggleDemo()"
-        (themeToggle)="state.toggleTheme()"
-      />
-
-      @switch (state.activeScreen()) {
-        @case ('sprint') {
-          <app-sprint-arena-screen (viewResults)="onScreenChange('results')" />
-        }
-        @case ('tracker') {
-          <app-live-tracker-screen (viewResults)="onScreenChange('results')" />
-        }
-        @case ('results') {
-          <app-results-summary-screen
-            (openSprintArena)="onOpenSprintArena()"
-            (nextChallenge)="onNextChallengeFromResults()"
+    <div class="max-w-5xl mx-auto px-gutter-md md:px-page-margin">
+      <!-- First Fold: Full-Viewport Typing Workspace -->
+      <div class="min-h-screen flex flex-col justify-between py-gutter-md md:py-gutter-lg gap-gutter-lg">
+        @if (!state.zenMode()) {
+          <app-header
+            [activeScreen]="state.activeScreen()"
+            [isDark]="state.isDark()"
+            [targetLabel]="headerTargetLabel()"
+            [comboLabel]="headerComboLabel()"
+            [showDemoButton]="state.activeScreen() !== 'results'"
+            [demoRunning]="engine.demoRunning()"
+            [streakPopTick]="engine.streakPopTick()"
+            [dailyStreakCount]="state.dailyStreakCount()"
+            (screenChange)="onScreenChange($event)"
+            (demoClick)="engine.toggleDemo()"
+            (themeToggle)="state.toggleTheme()"
           />
         }
-      }
 
-      <app-footer-dock
-        [duration]="state.duration()"
-        [mode]="state.mode()"
-        [actionLabel]="state.activeScreen() === 'results' ? 'New Sprint' : 'Restart Sprint'"
-        (durationChange)="onDurationChange($event)"
-        (modeChange)="onModeChange($event)"
-        (actionClick)="onFooterAction()"
-      />
+        @switch (state.activeScreen()) {
+          @case ('sprint') {
+            <app-sprint-arena-screen
+              (viewResults)="onScreenChange('results')"
+              (scrollToDetails)="scrollToDetails()"
+            />
+          }
+          @case ('tracker') {
+            <app-live-tracker-screen
+              (viewResults)="onScreenChange('results')"
+              (scrollToDetails)="scrollToDetails()"
+            />
+          }
+          @case ('results') {
+            <app-results-summary-screen
+              (openSprintArena)="onOpenSprintArena()"
+              (nextChallenge)="onNextChallengeFromResults()"
+            />
+          }
+        }
+
+        @if (!state.zenMode()) {
+          <app-footer-dock
+            [duration]="state.duration()"
+            [mode]="state.mode()"
+            [punctuationEnabled]="state.punctuationEnabled()"
+            [numbersEnabled]="state.numbersEnabled()"
+            [actionLabel]="state.activeScreen() === 'results' ? 'New Sprint' : 'Restart Sprint'"
+            (durationChange)="onDurationChange($event)"
+            (modeChange)="onModeChange($event)"
+            (customModeClick)="openCustomModal()"
+            (punctuationToggle)="onTogglePunctuation()"
+            (numbersToggle)="onToggleNumbers()"
+            (actionClick)="onFooterAction()"
+          />
+        }
+      </div>
+
+      <!-- Below-the-Fold Insights & Controls (revealed only on scroll) -->
+      @if (!state.zenMode() && state.activeScreen() !== 'results') {
+        <div
+          #detailsSection
+          appRevealOnScroll
+          class="pt-gutter-xl pb-gutter-xl"
+        >
+          @if (state.activeScreen() === 'sprint') {
+            <app-sprint-insights
+              (viewResults)="onScreenChange('results')"
+              (scrollToTop)="scrollToTop()"
+            />
+          } @else if (state.activeScreen() === 'tracker') {
+            <app-tracker-insights
+              (scrollToTop)="scrollToTop()"
+            />
+          }
+        </div>
+      }
     </div>
 
     @if (showResultModal() && engine.lastResult(); as completedResult) {
@@ -73,12 +119,23 @@ import { ResultsSummaryScreenComponent } from './screens/results-summary/results
         (viewSummary)="onViewResultsFromModal()"
       />
     }
+
+    @if (showCustomModal()) {
+      <app-custom-text-modal
+        [initialText]="state.customText()"
+        (closeModal)="closeCustomModal()"
+        (saveText)="onSaveCustomText($event)"
+      />
+    }
   `,
 })
 export class AppComponent {
   readonly state = inject(TapForgeStateService);
   readonly engine = inject(TypingEngineService);
   readonly showResultModal = signal<boolean>(false);
+  readonly showCustomModal = signal<boolean>(false);
+
+  private readonly detailsSectionRef = viewChild<ElementRef<HTMLDivElement>>('detailsSection');
 
   constructor() {
     effect(() => {
@@ -95,7 +152,7 @@ export class AppComponent {
     if (this.state.activeScreen() === 'tracker') {
       return this.engine.paceDeltaText();
     }
-    return `Target ${TARGET_WPM} WPM`;
+    return `Target ${this.state.targetWpm()} WPM`;
   });
 
   readonly headerComboLabel = computed(() => {
@@ -107,6 +164,14 @@ export class AppComponent {
 
   @HostListener('document:keydown', ['$event'])
   onKeyDown(event: KeyboardEvent): void {
+    if (this.showCustomModal()) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        this.closeCustomModal();
+      }
+      return;
+    }
+
     if (this.showResultModal()) {
       if (event.key === 'Escape') {
         event.preventDefault();
@@ -123,7 +188,11 @@ export class AppComponent {
     }
 
     if (event.key === 'Escape') {
-      this.engine.reset(false);
+      if (this.state.zenMode()) {
+        this.state.setZenMode(false);
+      } else {
+        this.engine.reset(false);
+      }
       return;
     }
 
@@ -151,6 +220,40 @@ export class AppComponent {
 
   closeResultModal(): void {
     this.showResultModal.set(false);
+  }
+
+  openCustomModal(): void {
+    this.showResultModal.set(false);
+    this.engine.stopDemo();
+    this.showCustomModal.set(true);
+  }
+
+  closeCustomModal(): void {
+    this.showCustomModal.set(false);
+  }
+
+  onSaveCustomText(text: string): void {
+    this.state.setCustomText(text);
+    this.state.setMode('custom');
+    this.showCustomModal.set(false);
+    this.engine.reset(false, this.state.duration(), 'custom');
+    if (this.state.activeScreen() === 'results') {
+      this.state.setScreen('sprint');
+    }
+  }
+
+  onTogglePunctuation(): void {
+    this.state.togglePunctuation();
+    if (this.state.activeScreen() !== 'results' && this.state.mode() === 'words') {
+      this.engine.reset(false, this.state.duration(), 'words');
+    }
+  }
+
+  onToggleNumbers(): void {
+    this.state.toggleNumbers();
+    if (this.state.activeScreen() !== 'results' && this.state.mode() === 'words') {
+      this.engine.reset(false, this.state.duration(), 'words');
+    }
   }
 
   onRetryFromModal(): void {
@@ -216,5 +319,19 @@ export class AppComponent {
     this.showResultModal.set(false);
     this.engine.reset(true);
     this.state.setScreen('tracker');
+    this.scrollToTop();
+  }
+
+  scrollToDetails(): void {
+    this.detailsSectionRef()?.nativeElement.scrollIntoView({
+      behavior: 'smooth',
+      block: 'start',
+    });
+  }
+
+  scrollToTop(): void {
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
   }
 }

@@ -2,7 +2,6 @@ import { Injectable, computed, inject, signal } from '@angular/core';
 import {
   CharStatus,
   SprintResult,
-  TARGET_WPM,
   TestDuration,
   TestMode,
   ToastMessage,
@@ -10,12 +9,19 @@ import {
   getPresetKey,
   getPresetLabel,
 } from '../models/tapforge.model';
-import { PASSAGES } from '../data/passages';
+import {
+  PASSAGES,
+  computeSplits,
+  generateWeakKeyDrillPassage,
+  generateWordPassage,
+} from '../data/passages';
+import { SoundService } from './sound.service';
 import { TapForgeStateService } from './tapforge-state.service';
 
 @Injectable({ providedIn: 'root' })
 export class TypingEngineService {
   private readonly state = inject(TapForgeStateService);
+  private readonly sound = inject(SoundService);
 
   private passageIdx = 0;
   private lockedCursor = 0;
@@ -44,8 +50,31 @@ export class TypingEngineService {
   readonly streakPopTick = signal<number>(0);
   readonly toasts = signal<ToastMessage[]>([]);
   readonly lastResult = signal<SprintResult | null>(null);
+  readonly wpmSamples = signal<number[]>([]);
+  readonly wordsCompleted = signal<number>(0);
+  readonly missedKeys = signal<Record<string, number>>({});
 
   readonly chars = computed(() => Array.from(this.text()));
+
+  readonly errorCount = computed(() => Math.max(0, this.totalTyped() - this.correctChars()));
+
+  readonly rawWpmLive = computed(() => {
+    if (!this.started() || this.startTimeMs === 0) return 0;
+    const elapsedSec = Math.max(0.5, (Date.now() - this.startTimeMs) / 1000);
+    return Math.round(this.totalTyped() / 5 / (elapsedSec / 60));
+  });
+
+  readonly topMissedKeys = computed(() => {
+    const counts = this.missedKeys();
+    return Object.entries(counts)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 6)
+      .map(([rawKey, count]) => ({
+        rawKey,
+        label: rawKey === ' ' ? 'SPACE' : rawKey.toUpperCase(),
+        count,
+      }));
+  });
 
   readonly accuracy = computed(() => {
     const typed = this.totalTyped();
@@ -78,10 +107,11 @@ export class TypingEngineService {
   });
 
   readonly paceDeltaText = computed(() => {
+    const target = this.state.targetWpm();
     if (!this.started() && !this.finished()) {
-      return `Target ${TARGET_WPM} WPM`;
+      return `Target ${target} WPM`;
     }
-    const delta = this.liveWpm() - TARGET_WPM;
+    const delta = this.liveWpm() - target;
     return delta >= 0 ? `+${delta} vs Target` : `${delta} vs Target`;
   });
 
@@ -129,6 +159,7 @@ export class TypingEngineService {
         nextTicks[cur] = (nextTicks[cur] ?? 0) + 1;
         this.totalTyped.update((n) => n + 1);
         this.correctChars.update((n) => n + 1);
+        this.playSound('space');
         const nextStreak = this.streak() + 1;
         this.streak.set(nextStreak);
         if (nextStreak > this.bestStreak()) {
@@ -147,6 +178,7 @@ export class TypingEngineService {
         this.charPopTick.set(nextTicks);
         this.cursor.set(nextCur);
         this.lockedCursor = nextCur;
+        this.wordsCompleted.update((w) => w + 1);
         this.updateWpm();
 
         if (nextCur >= textStr.length) {
@@ -163,10 +195,12 @@ export class TypingEngineService {
       for (let i = cur; i < endOfWord; i++) {
         nextStates[i] = 'error';
         nextTicks[i] = (nextTicks[i] ?? 0) + 1;
+        this.recordMissedKey(textStr[i]);
       }
       this.totalTyped.update((n) => n + skippedCount);
       this.streak.set(0);
       this.hadError.set(true);
+      this.playSound('error');
 
       let nextCur = spaceIdx === -1 ? textStr.length : spaceIdx + 1;
       while (nextCur < textStr.length && textStr[nextCur] === ' ') {
@@ -177,6 +211,7 @@ export class TypingEngineService {
       this.charPopTick.set(nextTicks);
       this.cursor.set(nextCur);
       this.lockedCursor = nextCur;
+      this.wordsCompleted.update((w) => w + 1);
       this.updateWpm();
 
       if (nextCur >= textStr.length) {
@@ -199,6 +234,7 @@ export class TypingEngineService {
     if (ch === expected) {
       nextStates[cur] = 'correct';
       this.correctChars.update((n) => n + 1);
+      this.playSound('key');
       const nextStreak = this.streak() + 1;
       this.streak.set(nextStreak);
       if (nextStreak > this.bestStreak()) {
@@ -213,6 +249,8 @@ export class TypingEngineService {
       nextStates[cur] = 'error';
       this.streak.set(0);
       this.hadError.set(true);
+      this.playSound('error');
+      this.recordMissedKey(expected);
     }
 
     this.charStates.set(nextStates);
@@ -244,20 +282,21 @@ export class TypingEngineService {
     this.updateWpm();
   }
 
+  startWeakKeyDrill(): void {
+    this.state.setMode('drill');
+    this.reset(false, this.state.duration(), 'drill');
+    if (this.state.activeScreen() === 'results') {
+      this.state.setScreen('sprint');
+    }
+  }
+
   reset(nextPassage: boolean, overrideDuration?: TestDuration, overrideMode?: TestMode): void {
     this.stopTimers();
 
     const mode = overrideMode ?? this.state.mode();
     const duration = overrideDuration ?? this.state.duration();
 
-    if (nextPassage) {
-      const list = PASSAGES[mode];
-      this.passageIdx = (this.passageIdx + 1) % list.length;
-    } else if (overrideMode !== undefined) {
-      this.passageIdx = 0;
-    }
-
-    const nextText = PASSAGES[mode][this.passageIdx % PASSAGES[mode].length];
+    const nextText = this.buildPassage(mode, duration, nextPassage, overrideMode !== undefined);
     this.text.set(nextText);
     this.charStates.set(new Array<CharStatus>(nextText.length).fill('pending'));
     this.charPopTick.set(new Array<number>(nextText.length).fill(0));
@@ -275,6 +314,9 @@ export class TypingEngineService {
     this.hadError.set(false);
     this.toasts.set([]);
     this.lastResult.set(null);
+    this.wpmSamples.set([]);
+    this.wordsCompleted.set(0);
+    this.missedKeys.set({});
     this.startTimeMs = 0;
   }
 
@@ -303,6 +345,57 @@ export class TypingEngineService {
     this.demoRunning.set(false);
   }
 
+  private buildPassage(
+    mode: TestMode,
+    duration: TestDuration,
+    nextPassage: boolean,
+    modeChanged: boolean
+  ): string {
+    if (mode === 'words') {
+      const wordCount = duration === 15 ? 24 : duration === 30 ? 38 : 65;
+      return generateWordPassage(wordCount, {
+        punctuation: this.state.punctuationEnabled(),
+        numbers: this.state.numbersEnabled(),
+      });
+    }
+
+    if (mode === 'custom') {
+      const custom = this.state.customText().replace(/\s+/g, ' ').trim();
+      return custom.length > 0 ? custom : PASSAGES.sprint[0];
+    }
+
+    if (mode === 'drill') {
+      const weakKeys = this.state.topWeakKeys().map((k) => k.rawKey);
+      return generateWeakKeyDrillPassage(weakKeys, 28);
+    }
+
+    const list = PASSAGES[mode];
+    if (nextPassage) {
+      this.passageIdx = (this.passageIdx + 1) % list.length;
+    } else if (modeChanged) {
+      this.passageIdx = 0;
+    }
+    return list[this.passageIdx % list.length];
+  }
+
+  private playSound(kind: 'key' | 'space' | 'error' | 'complete'): void {
+    if (!this.state.soundEnabled() || this.demoRunning()) return;
+    switch (kind) {
+      case 'key':
+        this.sound.playKey();
+        break;
+      case 'space':
+        this.sound.playSpace();
+        break;
+      case 'error':
+        this.sound.playError();
+        break;
+      case 'complete':
+        this.sound.playComplete();
+        break;
+    }
+  }
+
   private startTimer(): void {
     if (this.started()) return;
     this.started.set(true);
@@ -316,6 +409,7 @@ export class TypingEngineService {
       const next = this.timeLeft() - 1;
       this.timeLeft.set(Math.max(0, next));
       this.updateWpm();
+      this.wpmSamples.update((list) => [...list.slice(-39), this.liveWpm()]);
       if (next <= 0) {
         this.finishTest();
       }
@@ -339,6 +433,7 @@ export class TypingEngineService {
     if (this.finished()) return;
     this.finished.set(true);
     this.stopTimers();
+    this.playSound('complete');
 
     const duration = this.state.duration();
     const mode = this.state.mode();
@@ -351,7 +446,8 @@ export class TypingEngineService {
     const peakWpm = Math.max(this.peakWpm(), netWpm);
     const accuracyPrecise = this.accuracyPrecise();
     const missedChars = Math.max(0, this.totalTyped() - this.correctChars());
-    const delta = netWpm - TARGET_WPM;
+    const target = this.state.targetWpm();
+    const delta = netWpm - target;
     const targetDeltaText =
       delta >= 0
         ? `+${delta} WPM above target`
@@ -359,6 +455,19 @@ export class TypingEngineService {
 
     this.liveWpm.set(netWpm);
     this.peakWpm.set(peakWpm);
+    const samples =
+      this.wpmSamples().length === 0
+        ? [Math.max(0, Math.round(netWpm * 0.75)), netWpm]
+        : [...this.wpmSamples().slice(-39), netWpm];
+    this.wpmSamples.set(samples);
+
+    const splits = computeSplits(samples, Math.max(1, Math.round(elapsedSec)));
+    const runMissed = this.missedKeys();
+    const weakKeys = this.topMissedKeys();
+
+    if (Object.keys(runMissed).length > 0) {
+      this.state.addWeakKeys(runMissed);
+    }
 
     const draft: SprintResult = {
       presetKey: getPresetKey(duration, mode),
@@ -369,7 +478,7 @@ export class TypingEngineService {
       rawWpm: Math.max(rawWpm, netWpm),
       peakWpm,
       targetDeltaText,
-      targetCleared: netWpm >= TARGET_WPM,
+      targetCleared: netWpm >= target,
       isPersonalBest: false,
       badgeText: '',
       accuracyPercent: accuracyPrecise,
@@ -380,10 +489,21 @@ export class TypingEngineService {
       bestStreak: this.bestStreak(),
       comboText: `Combo x${getComboMultiplier(this.bestStreak())}`,
       isSamplePreset: false,
+      wpmSamples: samples,
+      splits,
+      weakKeys,
     };
 
     const recorded = this.state.recordRunResult(draft);
     this.lastResult.set(recorded);
+  }
+
+  private recordMissedKey(expected: string): void {
+    const key = expected.toLowerCase();
+    this.missedKeys.update((map) => ({
+      ...map,
+      [key]: (map[key] ?? 0) + 1,
+    }));
   }
 
   private pushToast(label: string): void {

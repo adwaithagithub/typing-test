@@ -12,6 +12,7 @@ import {
   viewChildren,
   OnDestroy,
 } from '@angular/core';
+import { CaretStyle } from '../../models/tapforge.model';
 import { TypingEngineService } from '../../services/typing-engine.service';
 import { IconComponent } from '../icon/icon.component';
 
@@ -54,7 +55,19 @@ import { IconComponent } from '../icon/icon.component';
           </div>
 
           <div class="flex items-center gap-gutter-md font-mono text-mono-key text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
-            @if (showInlineStreak()) {
+            @if (zenMode()) {
+              <span>
+                <strong class="text-light-primary dark:text-dark-primary">{{ engine.liveWpm() }}</strong> WPM · {{ engine.timeLeft() }}s
+              </span>
+              <button
+                type="button"
+                (click)="exitZen.emit()"
+                class="inline-flex items-center gap-1 px-gutter-sm py-1 rounded bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface dark:text-dark-on-surface border border-light-outline-variant dark:border-dark-outline-variant hover:border-light-primary dark:hover:border-dark-primary font-label text-label-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary dark:focus-visible:ring-dark-primary"
+              >
+                <app-icon name="eye-off" svgClass="w-3.5 h-3.5" />
+                <span>Exit Zen</span>
+              </button>
+            } @else if (showInlineStreak()) {
               <span>
                 Streak <strong class="text-light-on-surface dark:text-dark-on-surface">{{ engine.streak() }}</strong>
               </span>
@@ -75,12 +88,33 @@ import { IconComponent } from '../icon/icon.component';
         <!-- Full-Width Single-Line Centered Typing Track (Starts from Middle) -->
         <div #passageWrapper class="relative w-full py-gutter-sm select-none overflow-hidden">
           <!-- Centered Gliding Caret Anchor -->
-          <div
-            aria-hidden="true"
-            class="pointer-events-none absolute left-1/2 -translate-x-1.5 top-1/2 -translate-y-1/2 w-1 rounded-full bg-light-primary dark:bg-dark-primary z-20"
-            [class.caret-idle]="!engine.started() || engine.finished()"
-            [style.height.px]="caretHeight()"
-          ></div>
+          @switch (caretStyle()) {
+            @case ('block') {
+              <div
+                aria-hidden="true"
+                class="pointer-events-none absolute left-1/2 top-1/2 -translate-y-1/2 rounded-sm bg-light-primary/25 dark:bg-dark-primary/30 border border-light-primary/60 dark:border-dark-primary/60 z-20"
+                [class.caret-idle]="!engine.started() || engine.finished()"
+                [style.width.px]="caretWidth()"
+                [style.height.px]="caretHeight()"
+              ></div>
+            }
+            @case ('underline') {
+              <div
+                aria-hidden="true"
+                class="pointer-events-none absolute left-1/2 bottom-2 h-1 rounded-full bg-light-primary dark:bg-dark-primary z-20"
+                [class.caret-idle]="!engine.started() || engine.finished()"
+                [style.width.px]="caretWidth()"
+              ></div>
+            }
+            @default {
+              <div
+                aria-hidden="true"
+                class="pointer-events-none absolute left-1/2 -translate-x-1.5 top-1/2 -translate-y-1/2 w-1 rounded-full bg-light-primary dark:bg-dark-primary z-20"
+                [class.caret-idle]="!engine.started() || engine.finished()"
+                [style.height.px]="caretHeight()"
+              ></div>
+            }
+          }
 
           <!-- Left-edge fade once typed text fills past the left boundary -->
           @if (hasOverflowLeft()) {
@@ -167,9 +201,12 @@ export class TypingStageComponent implements OnDestroy {
   readonly showInlineStreak = input<boolean>(false);
   readonly ariaLabel = input<string>('Typing test area. Start typing to begin the sprint.');
   readonly includePeakInSummary = input<boolean>(false);
+  readonly caretStyle = input<CaretStyle>('line');
+  readonly zenMode = input<boolean>(false);
 
   readonly viewResults = output<void>();
   readonly nextChallenge = output<void>();
+  readonly exitZen = output<void>();
 
   private readonly stageCardRef = viewChild<ElementRef<HTMLDivElement>>('stageCard');
   private readonly passageWrapperRef = viewChild<ElementRef<HTMLDivElement>>('passageWrapper');
@@ -179,6 +216,7 @@ export class TypingStageComponent implements OnDestroy {
 
   readonly trackOffsetX = signal<number>(0);
   readonly caretHeight = signal<number>(36);
+  readonly caretWidth = signal<number>(18);
   readonly hasOverflowLeft = signal<boolean>(false);
   readonly hasOverflowRight = signal<boolean>(true);
 
@@ -286,6 +324,7 @@ export class TypingStageComponent implements OnDestroy {
 
     this.trackOffsetX.set(Math.round(activeX * 10) / 10);
     this.caretHeight.set(Math.max(24, Math.round(targetSpan.offsetHeight - 8)));
+    this.caretWidth.set(Math.max(12, Math.round(targetSpan.offsetWidth)));
     this.hasOverflowLeft.set(activeX > halfWidth - 8);
     this.hasOverflowRight.set(trackWidth - activeX > halfWidth + 4);
   }

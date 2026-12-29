@@ -48,6 +48,18 @@ import { IconComponent, IconName } from '../icon/icon.component';
 
       <!-- Right Telemetry & Actions -->
       <div class="order-2 md:order-3 flex flex-wrap items-center gap-gutter-sm shrink-0">
+        <!-- Daily Streak Badge (local) -->
+        @if (dailyStreakCount() > 0) {
+          <span
+            role="status"
+            aria-label="Daily practice streak"
+            class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface dark:text-dark-on-surface border border-light-outline-variant dark:border-dark-outline-variant whitespace-nowrap shrink-0"
+          >
+            <app-icon name="calendar" svgClass="w-3.5 h-3.5 text-light-primary dark:text-dark-primary" />
+            <span class="font-label text-label-sm tabular-nums">{{ dailyStreakCount() }}d</span>
+          </span>
+        }
+
         <!-- Target / Pace Delta Badge -->
         <span
           role="status"
@@ -100,6 +112,7 @@ export class HeaderComponent {
   readonly showDemoButton = input<boolean>(false);
   readonly demoRunning = input<boolean>(false);
   readonly streakPopTick = input<number>(0);
+  readonly dailyStreakCount = input<number>(0);
 
   readonly screenChange = output<ScreenId>();
   readonly demoClick = output<void>();

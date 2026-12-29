@@ -16,12 +16,12 @@ import { GAUGE_ARC_LENGTH, MAX_GAUGE_WPM, TARGET_WPM } from '../../models/tapfor
             stroke-linecap="round"
             class="dark:opacity-20"
           />
-          <!-- Target Tick at 85/140 -->
+          <!-- Dynamic Target Tick -->
           <line
-            x1="122"
-            y1="22"
-            x2="127"
-            y2="14"
+            [attr.x1]="tickCoords().x1"
+            [attr.y1]="tickCoords().y1"
+            [attr.x2]="tickCoords().x2"
+            [attr.y2]="tickCoords().y2"
             stroke="#F59E0B"
             stroke-width="3"
             stroke-linecap="round"
@@ -53,7 +53,7 @@ import { GAUGE_ARC_LENGTH, MAX_GAUGE_WPM, TARGET_WPM } from '../../models/tapfor
           {{ tier() }}
         </span>
         <span class="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant whitespace-nowrap">
-          Target pace: {{ targetWpm }} WPM
+          Target pace: {{ targetWpm() }} WPM
         </span>
       </div>
     </div>
@@ -63,13 +63,26 @@ export class WpmArcGaugeComponent {
   readonly wpm = input.required<number>();
   readonly tier = input.required<string>();
   readonly isDark = input.required<boolean>();
+  readonly targetWpm = input<number>(TARGET_WPM);
 
   readonly arcLength = GAUGE_ARC_LENGTH;
-  readonly targetWpm = TARGET_WPM;
 
   readonly dashOffset = computed(() => {
     const clamped = Math.min(MAX_GAUGE_WPM, Math.max(0, this.wpm()));
     return (GAUGE_ARC_LENGTH - (clamped / MAX_GAUGE_WPM) * GAUGE_ARC_LENGTH).toFixed(1);
+  });
+
+  readonly tickCoords = computed(() => {
+    const ratio = Math.min(1, Math.max(0, this.targetWpm() / MAX_GAUGE_WPM));
+    const angle = Math.PI * (1 - ratio);
+    const cos = Math.cos(angle);
+    const sin = Math.sin(angle);
+    return {
+      x1: Math.round((90 + 62 * cos) * 10) / 10,
+      y1: Math.round((90 - 62 * sin) * 10) / 10,
+      x2: Math.round((90 + 78 * cos) * 10) / 10,
+      y2: Math.round((90 - 78 * sin) * 10) / 10,
+    };
   });
 
   readonly strokeColor = computed(() => (this.isDark() ? '#B8C4FF' : '#00288E'));
