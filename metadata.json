@@ -1,0 +1,6 @@
+{
+  "name": "TapForge",
+  "description": "Precision typing speed test, live WPM tracker, and sprint results summary.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
